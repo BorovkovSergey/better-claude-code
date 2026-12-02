@@ -82,7 +82,7 @@ const BAND = {
 
 const START = { cwd: '/', surface: 'terminal', isInteractive: true } as const
 
-test('write fills the notebook; pane draws tasks as pressable boxes; band counts them', async ($, on) => {
+test('write fills the notebook; pane draws tasks as rows with boxes; band counts them', async ($, on) => {
   const files = new Map<string, { text: string; mtimeMs: number }>()
   engine(on, files)
   await $.session.start(START)
@@ -92,17 +92,42 @@ test('write fills the notebook; pane draws tasks as pressable boxes; band counts
   expect(files.get(FILE)?.text).toBe(md)
 
   const pane = await $.ui.mount(PANE)
-  const drawn = await pane.find({ type: 'Markdown' })
-  expect(drawn).toBeDefined()
-  expect(drawn?.text).toContain('[☑](https://note.invalid/toggle/3) ~~two~~')
-  expect(drawn?.text).toContain('[☐](https://note.invalid/toggle/2) one')
-  expect(drawn?.text).toContain('- [ ] not a task')
+  expect((await pane.find({ type: 'Button', key: 'box-2' }))?.text).toBe(' ☐ ')
+  expect((await pane.find({ type: 'Button', key: 'box-3' }))?.text).toBe(' ☑ ')
+  const markdown = (await pane.findAll({ type: 'Markdown' })).map(block => block.text)
+  expect(markdown).toEqual(['# Plan\n', '\n```\n- [ ] not a task\n```\n'])
   await pane.unmount()
 
   const band = await $.ui.mount(BAND)
   const button = await band.find({ type: 'Button', key: 'toggle' })
   expect(button?.text).toContain('1/2')
   await band.unmount()
+})
+
+// The hover (`strikethrough: false` on the row) is drawn by the surface and is
+// not among the props `find` reports, so only the resting look is checked.
+test('a done task is struck through; an open one is not', async ($, on) => {
+  const files = new Map([[FILE, { text: '- [ ] one\n- [x] two\n', mtimeMs: 1 }]])
+  engine(on, files)
+  await $.session.start(START)
+
+  const pane = await $.ui.mount(PANE)
+  const done = await pane.find({ type: 'Text', text: 'two' })
+  expect(done?.props.strikethrough).toBe(true)
+  expect((await pane.find({ type: 'Text', text: 'one' }))?.props.strikethrough).toBe(false)
+  await pane.unmount()
+})
+
+test('nested and ordered tasks keep their indent and number; text under a task is not code', async ($, on) => {
+  const md = '1. [ ] first\n    - [x] nested\n    plain under it\n'
+  engine(on, new Map([[FILE, { text: md, mtimeMs: 1 }]]))
+  await $.session.start(START)
+
+  const pane = await $.ui.mount(PANE)
+  expect((await pane.find({ type: 'Box', key: 'task-1' }))?.props.paddingLeft).toBe(4)
+  expect(await pane.find({ type: 'Text', text: '1. ' })).toBeDefined()
+  expect((await pane.find({ type: 'Markdown' }))?.text).toBe('plain under it\n')
+  await pane.unmount()
 })
 
 test('pressing a box ticks the task in the file, fenced lines untouched', async ($, on) => {
@@ -112,11 +137,10 @@ test('pressing a box ticks the task in the file, fenced lines untouched', async 
   await $.session.start(START)
 
   const pane = await $.ui.mount(PANE)
-  await pane.press({ key: 'doc', link: { href: 'https://note.invalid/toggle/4' } })
+  await pane.press({ key: 'box-4' })
   expect(files.get(FILE)?.text).toBe('- [ ] one\n```\n- [ ] fenced\n```\n- [x] three\n')
-
-  await pane.press({ key: 'doc', link: { href: 'https://note.invalid/toggle/2' } })
-  expect(files.get(FILE)?.text).toBe('- [ ] one\n```\n- [ ] fenced\n```\n- [x] three\n')
+  expect((await pane.find({ type: 'Button', key: 'box-4' }))?.text).toBe(' ☑ ')
+  expect(await pane.find({ type: 'Button', key: 'box-2' })).toBeUndefined()
   await pane.unmount()
 })
 
@@ -126,14 +150,9 @@ test('two quick presses on a box tick and untick it', async ($, on) => {
   await $.session.start(START)
 
   const pane = await $.ui.mount(PANE)
-  const href = 'https://note.invalid/toggle/1'
-  await Promise.all([
-    pane.press({ key: 'doc', link: { href } }),
-    pane.press({ key: 'doc', link: { href } }),
-  ])
+  await Promise.all([pane.press({ key: 'box-1' }), pane.press({ key: 'box-1' })])
   expect(files.get(FILE)?.text).toBe('- [ ] one\n- [ ] two\n')
-  const drawn = await pane.find({ type: 'Markdown' })
-  expect(drawn?.text).toContain('[☐](https://note.invalid/toggle/1) two')
+  expect((await pane.find({ type: 'Button', key: 'box-1' }))?.text).toBe(' ☐ ')
   await pane.unmount()
 })
 
@@ -144,41 +163,9 @@ test('a press keeps an outside edit made since the last read', async ($, on) => 
 
   const pane = await $.ui.mount(PANE)
   files.set(FILE, { text: '- [ ] one\n- [ ] two\n- [ ] added in an editor\n', mtimeMs: 50 })
-  await pane.press({ key: 'doc', link: { href: 'https://note.invalid/toggle/0' } })
+  await pane.press({ key: 'box-0' })
   expect(files.get(FILE)?.text).toBe('- [x] one\n- [ ] two\n- [ ] added in an editor\n')
-  const drawn = await pane.find({ type: 'Markdown' })
-  expect(drawn?.text).toContain('added in an editor')
-  await pane.unmount()
-})
-
-test('the eye button unstrikes done tasks in the pane alone, and strikes them again', async ($, on) => {
-  const md = '- [ ] one\n- [x] two\n'
-  const files = new Map([[FILE, { text: md, mtimeMs: 1 }]])
-  engine(on, files)
-  await $.session.start(START)
-
-  const pane = await $.ui.mount(PANE)
-  expect((await pane.find({ type: 'Button', key: 'unstrike' }))?.text).toContain('Unstrike done')
-  expect((await pane.find({ type: 'Markdown' }))?.text).toContain('~~two~~')
-
-  await pane.press({ key: 'unstrike' })
-  expect((await pane.find({ type: 'Button', key: 'unstrike' }))?.text).toContain('Strike done')
-  const plain = (await pane.find({ type: 'Markdown' }))?.text
-  expect(plain).toContain('[☑](https://note.invalid/toggle/1) two')
-  expect(plain).not.toContain('~~')
-  expect(files.get(FILE)).toEqual({ text: md, mtimeMs: 1 })
-
-  await pane.press({ key: 'unstrike' })
-  expect((await pane.find({ type: 'Markdown' }))?.text).toContain('~~two~~')
-  await pane.unmount()
-})
-
-test('the eye button is absent while no task is done', async ($, on) => {
-  engine(on, new Map([[FILE, { text: '- [ ] one\n', mtimeMs: 1 }]]))
-  await $.session.start(START)
-
-  const pane = await $.ui.mount(PANE)
-  expect(await pane.find({ type: 'Button', key: 'unstrike' })).toBeUndefined()
+  expect(await pane.find({ type: 'Text', text: 'added in an editor' })).toBeDefined()
   await pane.unmount()
 })
 

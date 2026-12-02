@@ -11,7 +11,6 @@ import type { Doc, Entry } from '../types'
 const PANE = 'note'
 const LIST = 'note-list'
 const POLL_MS = 1500
-const TOGGLE_HREF = 'https://note.invalid/toggle/'
 const ID_RE = /^[A-Za-z0-9_-]{1,128}$/
 // A GFM task-list item: bullet or ordered marker, then `[ ]` / `[x]`.
 const TASK_RE = /^(\s*(?:[-*+]|\d{1,9}[.)])\s+)\[( |x|X)\](?=\s|$)/
@@ -25,7 +24,6 @@ const entries = atom({ plugin: 'note', key: 'entries' } as const, [] as Entry[],
   shape: 'entries-1',
 })
 const pendingDelete = atom({ plugin: 'note', key: 'pendingDelete' } as const, '')
-const isUnstruck = atom({ plugin: 'note', key: 'isUnstruck' } as const, false)
 
 // The look of the mod's buttons: a `plain` Button holding one Text in these
 // colors draws as a neutral filled chip instead of the terminal's `[ label ]`.
@@ -85,8 +83,6 @@ async function save($: EngineInterface, text: string): Promise<void> {
   await refresh($)
 }
 
-type Decorated = { md: string; hrefs: string[]; done: number; total: number }
-
 /** Lines of `text` that are task items outside code fences, by line index. */
 function taskLines(lines: readonly string[]): Map<number, boolean> {
   const tasks = new Map<number, boolean>()
@@ -111,48 +107,57 @@ function taskLines(lines: readonly string[]): Map<number, boolean> {
   return tasks
 }
 
-/**
- * Strikes through the text of a done task. GFM `~~` needs no space inside the
- * markers, so the text is trimmed; a `~` in it is escaped so it cannot close
- * the strikethrough early.
- */
-function strike(rest: string): string {
-  const body = rest.trim()
+/** How many tasks the notebook holds, and how many of them are done. */
+function countTasks(text: string): { done: number; total: number } {
+  const tasks = [...taskLines(text.split('\n')).values()]
 
-  return body === '' ? rest : ` ~~${body.replace(/~/g, '\\~')}~~`
+  return { done: tasks.filter(Boolean).length, total: tasks.length }
 }
 
-/**
- * Turns `[ ]` / `[x]` into pressable ☐ / ☑ links, striking done ones unless
- * `isStruck` is false; counts the tasks.
- */
-function decorate(text: string, isStruck = true): Decorated {
+type Segment =
+  | { kind: 'md'; text: string }
+  | { kind: 'task'; index: number; indent: number; marker?: string; isDone: boolean; text: string }
+
+/** Lines shifted left by the indent they all share, so a block cut from under a task is not read as code. */
+function dedent(lines: readonly string[]): string {
+  const indents = lines.filter(line => line.trim() !== '').map(line => /^\s*/.exec(line)?.[0].length ?? 0)
+  const shared = indents.length > 0 ? Math.min(...indents) : 0
+
+  return lines.map(line => line.slice(Math.min(shared, /^\s*/.exec(line)?.[0].length ?? 0))).join('\n')
+}
+
+/** The notebook cut into Markdown runs and task rows, in order. */
+function segments(text: string): Segment[] {
   const lines = text.split('\n')
   const tasks = taskLines(lines)
-  const hrefs: string[] = []
-  let done = 0
-
-  for (const [index, isDone] of tasks) {
-    const line = lines[index] ?? ''
-    const match = TASK_RE.exec(line)
-    if (!match) {
-      continue
+  const out: Segment[] = []
+  let run: string[] = []
+  const flush = () => {
+    const md = dedent(run)
+    if (md.trim() !== '') {
+      out.push({ kind: 'md', text: md })
     }
-    if (isDone) {
-      done += 1
-    }
-    const href = `${TOGGLE_HREF}${index}`
-    const rest = line.slice(match[0].length)
-    const body = isDone && isStruck ? strike(rest) : rest
-    if (hrefs.length < 256) {
-      hrefs.push(href)
-      lines[index] = `${match[1]}[${isDone ? '☑' : '☐'}](${href})${body}`
-    } else {
-      lines[index] = `${match[1]}${isDone ? '☑' : '☐'}${body}`
-    }
+    run = []
   }
 
-  return { md: lines.join('\n'), hrefs, done, total: tasks.size }
+  lines.forEach((line, index) => {
+    const isDone = tasks.get(index)
+    const match = isDone === undefined ? null : TASK_RE.exec(line)
+    if (isDone === undefined || !match) {
+      run.push(line)
+
+      return
+    }
+    flush()
+    const prefix = match[1] ?? ''
+    const indent = /^\s*/.exec(prefix)?.[0].length ?? 0
+    // An ordered item keeps its number; a bullet's place is taken by the box.
+    const marker = /\d/.test(prefix) ? prefix.trim() : undefined
+    out.push({ kind: 'task', index, indent, marker, isDone, text: line.slice(match[0].length).trim() })
+  })
+  flush()
+
+  return out
 }
 
 /** `text` with the task on line `index` flipped, or undefined when that line is no task. */
@@ -182,11 +187,7 @@ let toggles: Promise<void> = Promise.resolve()
  * read (an editor, before the next poll), the flip is redone on the fresh text
  * so that edit is not overwritten.
  */
-function toggleTask($: EngineInterface, href: string): Promise<void> {
-  if (!href.startsWith(TOGGLE_HREF)) {
-    return toggles
-  }
-  const index = Number(href.slice(TOGGLE_HREF.length))
+function toggleTask($: EngineInterface, index: number): Promise<void> {
   toggles = toggles.then(async () => {
     const held = await read($, doc)
     const flipped = flipTask(held.text, index)
@@ -446,30 +447,33 @@ export const register: Register = on => {
       )
     }
 
-    const unstruck = await read($, isUnstruck)
-    const view = decorate(current.text, !unstruck)
-
+    // Each task is a row of its own: its keyed Box is a hover scope, so the
+    // pointer over a row unstrikes that done task alone (the surface does it,
+    // nothing is written), and its box is a Button, pressed with no wait for a
+    // double click. Text between tasks stays Markdown; a task's own text is
+    // plain Text, so inline markdown in it is drawn as written.
     return (
       <Box flexDirection="column">
-        {view.done > 0 && (
-          <Box marginBottom={1}>
-            <Button
-              key="unstrike"
-              plain
-              onPress={() => update($, isUnstruck, value => !value)}
-            >
-              <Text {...CHIP}>
-                {unstruck ? ' 👀 Strike done ' : ' 👀 Unstrike done '}
+        {segments(current.text).map((part, at) =>
+          part.kind === 'md' ? (
+            <Markdown key={`md-${at}`} text={part.text} />
+          ) : (
+            <Box key={`task-${part.index}`} flexDirection="row" paddingLeft={part.indent}>
+              {part.marker !== undefined && <Text>{`${part.marker} `}</Text>}
+              <Button
+                key={`box-${part.index}`}
+                plain
+                // A space each side widens what a click hits; the pointer
+                // inverts all three cells, so the target shows as a block.
+                label={part.isDone ? ' ☑ ' : ' ☐ '}
+                onPress={() => toggleTask($, part.index)}
+              />
+              <Text strikethrough={part.isDone} hover={{ strikethrough: false }}>
+                {part.text}
               </Text>
-            </Button>
-          </Box>
+            </Box>
+          ),
         )}
-        <Markdown
-          key="doc"
-          text={view.md}
-          pressableLinks={view.hrefs}
-          onLinkPress={link => toggleTask($, link.href)}
-        />
       </Box>
     )
   })
@@ -483,7 +487,7 @@ export const register: Register = on => {
       return next(e)
     }
     const { Box, Button, Text } = $.ui.resolve(e)
-    const view = decorate(current.text)
+    const view = countTasks(current.text)
     const label = view.total > 0 ? `📝 Notes ${view.done}/${view.total}` : '📝 Notes'
 
     return (

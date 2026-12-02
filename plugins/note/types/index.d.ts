@@ -17,8 +17,6 @@ declare module 'claude-code' {
       entries: Shaped<Entry[]>
       /** Id of the notebook whose Delete was pressed once and awaits a confirm. */
       pendingDelete: string
-      /** Done tasks drawn without strikethrough (the 👀 button); runtime only, never written to the notebook. */
-      isUnstruck: boolean
     }
   }
 }

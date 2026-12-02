@@ -106,7 +106,18 @@ function taskLines(lines: readonly string[]): Map<number, boolean> {
   return tasks
 }
 
-/** Turns `[ ]` / `[x]` into pressable ☐ / ☑ links; counts the tasks. */
+/**
+ * Strikes through the text of a done task. GFM `~~` needs no space inside the
+ * markers, so the text is trimmed; a `~` in it is escaped so it cannot close
+ * the strikethrough early.
+ */
+function strike(rest: string): string {
+  const body = rest.trim()
+
+  return body === '' ? rest : ` ~~${body.replace(/~/g, '\\~')}~~`
+}
+
+/** Turns `[ ]` / `[x]` into pressable ☐ / ☑ links, striking done ones; counts the tasks. */
 function decorate(text: string): Decorated {
   const lines = text.split('\n')
   const tasks = taskLines(lines)
@@ -123,11 +134,13 @@ function decorate(text: string): Decorated {
       done += 1
     }
     const href = `${TOGGLE_HREF}${index}`
+    const rest = line.slice(match[0].length)
+    const body = isDone ? strike(rest) : rest
     if (hrefs.length < 256) {
       hrefs.push(href)
-      lines[index] = `${match[1]}[${isDone ? '☑' : '☐'}](${href})${line.slice(match[0].length)}`
+      lines[index] = `${match[1]}[${isDone ? '☑' : '☐'}](${href})${body}`
     } else {
-      lines[index] = `${match[1]}${isDone ? '☑' : '☐'}${line.slice(match[0].length)}`
+      lines[index] = `${match[1]}${isDone ? '☑' : '☐'}${body}`
     }
   }
 

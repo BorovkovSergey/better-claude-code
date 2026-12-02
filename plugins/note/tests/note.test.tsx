@@ -94,6 +94,9 @@ test('write fills the notebook; pane draws tasks as pressable boxes; band counts
   const pane = await $.ui.mount(PANE)
   const drawn = await pane.find({ type: 'Markdown' })
   expect(drawn).toBeDefined()
+  expect(drawn?.text).toContain('[☑](https://note.invalid/toggle/3) ~~two~~')
+  expect(drawn?.text).toContain('[☐](https://note.invalid/toggle/2) one')
+  expect(drawn?.text).toContain('- [ ] not a task')
   await pane.unmount()
 
   const band = await $.ui.mount(BAND)

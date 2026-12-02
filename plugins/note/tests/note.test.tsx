@@ -151,6 +151,37 @@ test('a press keeps an outside edit made since the last read', async ($, on) => 
   await pane.unmount()
 })
 
+test('the eye button unstrikes done tasks in the pane alone, and strikes them again', async ($, on) => {
+  const md = '- [ ] one\n- [x] two\n'
+  const files = new Map([[FILE, { text: md, mtimeMs: 1 }]])
+  engine(on, files)
+  await $.session.start(START)
+
+  const pane = await $.ui.mount(PANE)
+  expect((await pane.find({ type: 'Button', key: 'unstrike' }))?.text).toContain('Unstrike done')
+  expect((await pane.find({ type: 'Markdown' }))?.text).toContain('~~two~~')
+
+  await pane.press({ key: 'unstrike' })
+  expect((await pane.find({ type: 'Button', key: 'unstrike' }))?.text).toContain('Strike done')
+  const plain = (await pane.find({ type: 'Markdown' }))?.text
+  expect(plain).toContain('[☑](https://note.invalid/toggle/1) two')
+  expect(plain).not.toContain('~~')
+  expect(files.get(FILE)).toEqual({ text: md, mtimeMs: 1 })
+
+  await pane.press({ key: 'unstrike' })
+  expect((await pane.find({ type: 'Markdown' }))?.text).toContain('~~two~~')
+  await pane.unmount()
+})
+
+test('the eye button is absent while no task is done', async ($, on) => {
+  engine(on, new Map([[FILE, { text: '- [ ] one\n', mtimeMs: 1 }]]))
+  await $.session.start(START)
+
+  const pane = await $.ui.mount(PANE)
+  expect(await pane.find({ type: 'Button', key: 'unstrike' })).toBeUndefined()
+  await pane.unmount()
+})
+
 test('edit replaces a unique fragment and refuses an ambiguous one', async ($, on) => {
   const files = new Map([[FILE, { text: '- [ ] a\n- [ ] a\n- [ ] b\n', mtimeMs: 1 }]])
   engine(on, files)

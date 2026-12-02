@@ -25,6 +25,11 @@ const entries = atom({ plugin: 'note', key: 'entries' } as const, [] as Entry[],
   shape: 'entries-1',
 })
 const pendingDelete = atom({ plugin: 'note', key: 'pendingDelete' } as const, '')
+const isUnstruck = atom({ plugin: 'note', key: 'isUnstruck' } as const, false)
+
+// The look of the mod's buttons: a `plain` Button holding one Text in these
+// colors draws as a neutral filled chip instead of the terminal's `[ label ]`.
+const CHIP = { backgroundColor: 'subtle', color: 'text' } as const
 
 const TOOL_RULE =
   "The user's per-session markdown notebook, shown in their Notes pane beside the chat. " +
@@ -117,8 +122,11 @@ function strike(rest: string): string {
   return body === '' ? rest : ` ~~${body.replace(/~/g, '\\~')}~~`
 }
 
-/** Turns `[ ]` / `[x]` into pressable ☐ / ☑ links, striking done ones; counts the tasks. */
-function decorate(text: string): Decorated {
+/**
+ * Turns `[ ]` / `[x]` into pressable ☐ / ☑ links, striking done ones unless
+ * `isStruck` is false; counts the tasks.
+ */
+function decorate(text: string, isStruck = true): Decorated {
   const lines = text.split('\n')
   const tasks = taskLines(lines)
   const hrefs: string[] = []
@@ -135,7 +143,7 @@ function decorate(text: string): Decorated {
     }
     const href = `${TOGGLE_HREF}${index}`
     const rest = line.slice(match[0].length)
-    const body = isDone ? strike(rest) : rest
+    const body = isDone && isStruck ? strike(rest) : rest
     if (hrefs.length < 256) {
       hrefs.push(href)
       lines[index] = `${match[1]}[${isDone ? '☑' : '☐'}](${href})${body}`
@@ -426,7 +434,7 @@ export const register: Register = on => {
   }).catch(() => ({ deny: "note mod failed on edit" }))
 
   on('ui.render', { component: 'Pane', requestId: PANE }, async ($, e) => {
-    const { Box, Markdown, Text } = $.ui.resolve(e)
+    const { Box, Button, Markdown, Text } = $.ui.resolve(e)
     const current = await read($, doc)
 
     if (current.text.trim() === '') {
@@ -438,10 +446,24 @@ export const register: Register = on => {
       )
     }
 
-    const view = decorate(current.text)
+    const unstruck = await read($, isUnstruck)
+    const view = decorate(current.text, !unstruck)
 
     return (
       <Box flexDirection="column">
+        {view.done > 0 && (
+          <Box marginBottom={1}>
+            <Button
+              key="unstrike"
+              plain
+              onPress={() => update($, isUnstruck, value => !value)}
+            >
+              <Text {...CHIP}>
+                {unstruck ? ' 👀 Strike done ' : ' 👀 Unstrike done '}
+              </Text>
+            </Button>
+          </Box>
+        )}
         <Markdown
           key="doc"
           text={view.md}
@@ -460,13 +482,15 @@ export const register: Register = on => {
     if (current.text.trim() === '') {
       return next(e)
     }
-    const { Box, Button } = $.ui.resolve(e)
+    const { Box, Button, Text } = $.ui.resolve(e)
     const view = decorate(current.text)
     const label = view.total > 0 ? `📝 Notes ${view.done}/${view.total}` : '📝 Notes'
 
     return (
       <Box>
-        <Button key="toggle" label={label} onPress={() => void togglePane($)} />
+        <Button key="toggle" plain onPress={() => void togglePane($)}>
+          <Text {...CHIP}>{` ${label} `}</Text>
+        </Button>
       </Box>
     )
   })

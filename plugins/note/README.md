@@ -8,9 +8,9 @@ Ask Claude for a step-by-step plan, review it, then say "put it in my notes". Th
 
 - **Notes pane** docked to the right of the chat (fullscreen layout on a wide terminal), or above the prompt on a narrow one.
 - **Full markdown**: headings, lists, tables, code blocks, links.
-- **Clickable task lists**: `- [ ]` / `- [x]` render as ☐ / ☑; click one to tick it (fullscreen terminal).
+- **Clickable task lists**: `- [ ]` / `- [x]` render as ☐ / ☑; click one to tick it (fullscreen terminal). Done tasks are struck through; the `👀 Unstrike done` button at the top of the pane shows them plain until pressed again (display only, the file is not changed).
 - **One notebook per session**, stored as a plain file: `~/.claude/notes/<session-id>.md`. Edit it in any editor and the pane picks up the change. `/clear` starts a new, empty notebook.
-- **A button above the prompt** (`[ 📝 Notes 2/5 ]`, only when the notebook is not empty) toggles the pane and shows task progress.
+- **A button above the prompt** (`📝 Notes 2/5`, a grey chip, only when the notebook is not empty) toggles the pane and shows task progress.
 - **Claude edits the notebook only when you ask**: "add X to my notes", "put this checklist in my notes", "tick item 2".
 
 ## Install

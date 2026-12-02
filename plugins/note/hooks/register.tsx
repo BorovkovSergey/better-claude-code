@@ -118,6 +118,20 @@ type Segment =
   | { kind: 'md'; text: string }
   | { kind: 'task'; index: number; indent: number; marker?: string; isDone: boolean; text: string }
 
+/**
+ * A done task's text as Markdown, struck through or not. GFM `~~` needs no
+ * space inside the markers, so the text comes trimmed; a `~` in it is escaped
+ * in both forms, so it cannot end the strikethrough early and both draw alike.
+ */
+function doneText(text: string, isStruck: boolean): string {
+  if (text === '') {
+    return text
+  }
+  const escaped = text.replace(/~/g, '\\~')
+
+  return isStruck ? `~~${escaped}~~` : escaped
+}
+
 /** Lines shifted left by the indent they all share, so a block cut from under a task is not read as code. */
 function dedent(lines: readonly string[]): string {
   const indents = lines.filter(line => line.trim() !== '').map(line => /^\s*/.exec(line)?.[0].length ?? 0)
@@ -447,11 +461,12 @@ export const register: Register = on => {
       )
     }
 
-    // Each task is a row of its own: its keyed Box is a hover scope, so the
-    // pointer over a row unstrikes that done task alone (the surface does it,
-    // nothing is written), and its box is a Button, pressed with no wait for a
-    // double click. Text between tasks stays Markdown; a task's own text is
-    // plain Text, so inline markdown in it is drawn as written.
+    // Each task is a row of its own, its keyed Box a hover scope, and its box
+    // a Button, pressed at once (a Markdown link waits out a double click).
+    // A task's text is Markdown, so inline formatting stays. Markdown takes no
+    // hover, so a done task's struck text has an unstruck copy laid over it,
+    // shown while the pointer is over the row: the surface does it, nothing is
+    // written, and both copies draw the same cells.
     return (
       <Box flexDirection="column">
         {segments(current.text).map((part, at) =>
@@ -468,9 +483,25 @@ export const register: Register = on => {
                 label={part.isDone ? ' ☑ ' : ' ☐ '}
                 onPress={() => toggleTask($, part.index)}
               />
-              <Text strikethrough={part.isDone} hover={{ strikethrough: false }}>
-                {part.text}
-              </Text>
+              {part.isDone ? (
+                <Box flexGrow={1} flexShrink={1}>
+                  <Markdown key={`text-${part.index}`} text={doneText(part.text, true)} />
+                  <Box
+                    position="absolute"
+                    top={0}
+                    left={0}
+                    width="100%"
+                    display="none"
+                    hover={{ display: 'flex' }}
+                  >
+                    <Markdown key={`plain-${part.index}`} text={doneText(part.text, false)} />
+                  </Box>
+                </Box>
+              ) : (
+                <Box flexGrow={1} flexShrink={1}>
+                  <Markdown key={`text-${part.index}`} text={part.text} />
+                </Box>
+              )}
             </Box>
           ),
         )}

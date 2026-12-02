@@ -94,7 +94,9 @@ test('write fills the notebook; pane draws tasks as rows with boxes; band counts
   const pane = await $.ui.mount(PANE)
   expect((await pane.find({ type: 'Button', key: 'box-2' }))?.text).toBe(' ☐ ')
   expect((await pane.find({ type: 'Button', key: 'box-3' }))?.text).toBe(' ☑ ')
-  const markdown = (await pane.findAll({ type: 'Markdown' })).map(block => block.text)
+  const markdown = (await pane.findAll({ type: 'Markdown' }))
+    .filter(block => block.key?.startsWith('md-'))
+    .map(block => block.text)
   expect(markdown).toEqual(['# Plan\n', '\n```\n- [ ] not a task\n```\n'])
   await pane.unmount()
 
@@ -104,17 +106,16 @@ test('write fills the notebook; pane draws tasks as rows with boxes; band counts
   await band.unmount()
 })
 
-// The hover (`strikethrough: false` on the row) is drawn by the surface and is
-// not among the props `find` reports, so only the resting look is checked.
-test('a done task is struck through; an open one is not', async ($, on) => {
-  const files = new Map([[FILE, { text: '- [ ] one\n- [x] two\n', mtimeMs: 1 }]])
+test('task text keeps inline markdown; a done one is struck, with an unstruck copy for hover', async ($, on) => {
+  const files = new Map([[FILE, { text: '- [ ] **one**\n- [x] `two` ~x\n', mtimeMs: 1 }]])
   engine(on, files)
   await $.session.start(START)
 
   const pane = await $.ui.mount(PANE)
-  const done = await pane.find({ type: 'Text', text: 'two' })
-  expect(done?.props.strikethrough).toBe(true)
-  expect((await pane.find({ type: 'Text', text: 'one' }))?.props.strikethrough).toBe(false)
+  expect((await pane.find({ type: 'Markdown', key: 'text-0' }))?.text).toBe('**one**')
+  expect(await pane.find({ type: 'Markdown', key: 'plain-0' })).toBeUndefined()
+  expect((await pane.find({ type: 'Markdown', key: 'text-1' }))?.text).toBe('~~`two` \\~x~~')
+  expect((await pane.find({ type: 'Markdown', key: 'plain-1' }))?.text).toBe('`two` \\~x')
   await pane.unmount()
 })
 
@@ -126,7 +127,7 @@ test('nested and ordered tasks keep their indent and number; text under a task i
   const pane = await $.ui.mount(PANE)
   expect((await pane.find({ type: 'Box', key: 'task-1' }))?.props.paddingLeft).toBe(4)
   expect(await pane.find({ type: 'Text', text: '1. ' })).toBeDefined()
-  expect((await pane.find({ type: 'Markdown' }))?.text).toBe('plain under it\n')
+  expect((await pane.find({ type: 'Markdown', key: 'md-2' }))?.text).toBe('plain under it\n')
   await pane.unmount()
 })
 
@@ -165,7 +166,7 @@ test('a press keeps an outside edit made since the last read', async ($, on) => 
   files.set(FILE, { text: '- [ ] one\n- [ ] two\n- [ ] added in an editor\n', mtimeMs: 50 })
   await pane.press({ key: 'box-0' })
   expect(files.get(FILE)?.text).toBe('- [x] one\n- [ ] two\n- [ ] added in an editor\n')
-  expect(await pane.find({ type: 'Text', text: 'added in an editor' })).toBeDefined()
+  expect((await pane.find({ type: 'Markdown', key: 'text-2' }))?.text).toBe('added in an editor')
   await pane.unmount()
 })
 

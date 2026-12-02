@@ -17,6 +17,8 @@ GitHub: https://github.com/BorovkovSergey/better-claude-code (public, MIT).
   - `claude plugin validate plugins/<name>` and `claude plugin validate .` (marketplace)
   - `claude plugin test plugins/<name>`
   - type-check: `npx -p typescript tsc -p plugins/<name>` once the engine has written `plugins/<name>/.claude-plugin/types/` (it does when it loads the mod; the folder is git-ignored).
+- Bump `version` in `plugins/<name>/.claude-plugin/plugin.json` in the same commit as every change to the mod's code or behaviour, without being asked. Installed copies are cached per version (`~/.claude/plugins/cache/<marketplace>/<name>/<version>`), so `claude plugin update` skips a change that kept the old number. Patch for fixes and small tweaks, minor for new features. Docs-only and test-only changes need no bump.
+- After a push, tell the user how to update: `claude plugin marketplace update better-claude-code`, `claude plugin update <name>@better-claude-code`, then restart Claude Code.
 - Before publishing new files, run the plugin-authoring secret scan and read every staged file: no keys, internal hosts, work project names or personal paths.
 
 ## Git

@@ -120,6 +120,37 @@ test('pressing a box ticks the task in the file, fenced lines untouched', async 
   await pane.unmount()
 })
 
+test('two quick presses on a box tick and untick it', async ($, on) => {
+  const files = new Map([[FILE, { text: '- [ ] one\n- [ ] two\n', mtimeMs: 1 }]])
+  engine(on, files)
+  await $.session.start(START)
+
+  const pane = await $.ui.mount(PANE)
+  const href = 'https://note.invalid/toggle/1'
+  await Promise.all([
+    pane.press({ key: 'doc', link: { href } }),
+    pane.press({ key: 'doc', link: { href } }),
+  ])
+  expect(files.get(FILE)?.text).toBe('- [ ] one\n- [ ] two\n')
+  const drawn = await pane.find({ type: 'Markdown' })
+  expect(drawn?.text).toContain('[☐](https://note.invalid/toggle/1) two')
+  await pane.unmount()
+})
+
+test('a press keeps an outside edit made since the last read', async ($, on) => {
+  const files = new Map([[FILE, { text: '- [ ] one\n- [ ] two\n', mtimeMs: 1 }]])
+  engine(on, files)
+  await $.session.start(START)
+
+  const pane = await $.ui.mount(PANE)
+  files.set(FILE, { text: '- [ ] one\n- [ ] two\n- [ ] added in an editor\n', mtimeMs: 50 })
+  await pane.press({ key: 'doc', link: { href: 'https://note.invalid/toggle/0' } })
+  expect(files.get(FILE)?.text).toBe('- [x] one\n- [ ] two\n- [ ] added in an editor\n')
+  const drawn = await pane.find({ type: 'Markdown' })
+  expect(drawn?.text).toContain('added in an editor')
+  await pane.unmount()
+})
+
 test('edit replaces a unique fragment and refuses an ambiguous one', async ($, on) => {
   const files = new Map([[FILE, { text: '- [ ] a\n- [ ] a\n- [ ] b\n', mtimeMs: 1 }]])
   engine(on, files)

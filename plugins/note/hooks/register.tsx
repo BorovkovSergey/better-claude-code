@@ -147,25 +147,58 @@ function decorate(text: string): Decorated {
   return { md: lines.join('\n'), hrefs, done, total: tasks.size }
 }
 
-/** Flips the task on line `index` of the current notebook, read fresh from disk. */
-async function toggleTask($: EngineInterface, href: string): Promise<void> {
-  if (!href.startsWith(TOGGLE_HREF)) {
-    return
-  }
-  const index = Number(href.slice(TOGGLE_HREF.length))
-  const { path } = await currentFile($)
-  const lines = (await readFile($, path)).split('\n')
+/** `text` with the task on line `index` flipped, or undefined when that line is no task. */
+function flipTask(text: string, index: number): string | undefined {
+  const lines = text.split('\n')
   const isDone = taskLines(lines).get(index)
   if (isDone === undefined) {
-    return
+    return undefined
   }
   const line = lines[index] ?? ''
   const match = TASK_RE.exec(line)
   if (!match) {
-    return
+    return undefined
   }
   lines[index] = `${match[1]}[${isDone ? ' ' : 'x'}]${line.slice(match[0].length)}`
-  await save($, lines.join('\n'))
+
+  return lines.join('\n')
+}
+
+// Toggles run one after another, so a quick second click flips the result of
+// the first, not the same stale text.
+let toggles: Promise<void> = Promise.resolve()
+
+/**
+ * Flips a task. The pane redraws from the held text first, so the box changes
+ * at once; the disk write follows. If the file changed outside since the last
+ * read (an editor, before the next poll), the flip is redone on the fresh text
+ * so that edit is not overwritten.
+ */
+function toggleTask($: EngineInterface, href: string): Promise<void> {
+  if (!href.startsWith(TOGGLE_HREF)) {
+    return toggles
+  }
+  const index = Number(href.slice(TOGGLE_HREF.length))
+  toggles = toggles.then(async () => {
+    const held = await read($, doc)
+    const flipped = flipTask(held.text, index)
+    if (flipped !== undefined) {
+      await update($, doc, current => ({ ...current, text: flipped }))
+    }
+
+    const { id, path } = await currentFile($)
+    const stat = await $.fs.stat(path).catch(() => undefined)
+    const isFresh = held.sessionId === id && stat?.mtimeMs === held.mtimeMs
+    const next = isFresh ? flipped : flipTask(await readFile($, path), index)
+    if (next === undefined) {
+      await refresh($)
+
+      return
+    }
+    await save($, next)
+  }).catch(() => undefined)
+
+  return toggles
 }
 
 async function togglePane($: EngineInterface): Promise<boolean> {
@@ -413,9 +446,7 @@ export const register: Register = on => {
           key="doc"
           text={view.md}
           pressableLinks={view.hrefs}
-          onLinkPress={link => {
-            void toggleTask($, link.href)
-          }}
+          onLinkPress={link => toggleTask($, link.href)}
         />
       </Box>
     )
